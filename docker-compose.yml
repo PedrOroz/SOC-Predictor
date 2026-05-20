@@ -1,0 +1,86 @@
+# ==============================================
+# Docker Compose — SOC Prediction System
+# Local deployment with MySQL, Backend & Frontend
+# ==============================================
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: soc-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-rootpass}
+      MYSQL_DATABASE: ${DB_NAME:-soc_prediction}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - soc-network
+
+  backend:
+    build: ./backend
+    container_name: soc-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      FLASK_ENV: ${FLASK_ENV:-production}
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ${DB_PASSWORD:-rootpass}
+      DB_NAME: ${DB_NAME:-soc_prediction}
+      MODEL_PATH: /data/modelo_soc_final.joblib
+      DATASET_PATH: /data/SOC_estimates_LatinAmerica.csv
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      SECRET_KEY: ${SECRET_KEY:-change-this-in-production}
+    volumes:
+      - ./ML_Data:/data:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - soc-network
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000/api}
+    container_name: soc-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - soc-network
+
+volumes:
+  mysql_data:
+    driver: local
+
+networks:
+  soc-network:
+    driver: bridge
